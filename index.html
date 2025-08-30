@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Uniox — Приз зрительских симпатий</title>
+  <meta name="theme-color" content="#ffffff" />
+  <!-- Telegram Mini Apps SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root{
+      --bg:#ffffff;--fg:#111827;--muted:#6b7280;--primary:#111827;--primary-contrast:#ffffff;--border:#e5e7eb;--ok:#16a34a;--warn:#b45309;--danger:#dc2626;--card:#f9fafb;
+    }
+    *{box-sizing:border-box}
+    html,body{margin:0;padding:0;background-image: url('./bg.jpeg');background-size: cover; background-repeat: no-repeat; height: 100% ;color:var(--fg);font:16px/1.4 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Inter,Helvetica,Arial,sans-serif}
+    .container{max-width:480px;margin:0 auto;padding:16px}
+    .header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+    .title{font-weight:700;font-size:20px}
+    .subtitle{font-size:13px;color:var(--muted)}
+    .icon-btn{width:40px;height:40px;border-radius:12px;border:1px solid var(--border);background:#fff;display:grid;place-items:center}
+    .icon-btn:active{opacity:.7}
+    .status{font-size:13px;margin:8px 0;display:flex;align-items:center;gap:8px}
+    .status.ok{color:var(--ok)}
+    .status.warn{color:var(--warn)}
+
+    .dev{border:1px dashed var(--border);border-radius:14px;padding:8px 10px;margin:8px 0 12px}
+    .dev label{display:block;font-size:12px;color:var(--muted)}
+    .dev .row{display:flex;gap:8px;margin-top:6px}
+    .dev input{flex:1;border:1px solid var(--border);border-radius:12px;padding:10px 12px;font-size:14px}
+    .dev button{border:1px solid var(--border);background:#fff;border-radius:12px;padding:10px 14px}
+
+    .alert{border-radius:14px;padding:10px 12px;font-size:14px;margin:10px 0}
+    .alert.error{background:#fef2f2;border:1px solid #fecaca;color:var(--danger)}
+    .alert.success{background:#ecfdf5;border:1px solid #bbf7d0;color:var(--ok)}
+
+    .list{display:flex;flex-direction:column;gap:12px;margin:12px 0 24px}
+    .card{border:1px solid var(--border);background:var(--card);border-radius:18px;padding:14px;display:flex;gap:12px;align-items:flex-start}
+    .card .meta{flex:1;min-width:0}
+    .name{font-weight:600;font-size:16px;margin-bottom:6px;word-break:break-word}
+    .badges{display:flex;gap:8px;flex-wrap:wrap}
+    .badge{font-size:12px;padding:6px 10px;border-radius:999px;border:1px solid var(--border);background:#fff;color:#111}
+    .votes{font-size:12px;color:var(--muted)}
+    .vote-btn{align-self:center;border:none;background:var(--primary);color:var(--primary-contrast);padding:12px 14px;border-radius:14px;font-weight:600}
+    .vote-btn[disabled]{opacity:.5}
+
+    .skeleton{position:relative;overflow:hidden;background:#f3f4f6;border:1px solid var(--border);border-radius:18px;height:72px}
+    .skeleton::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(255,255,255,.6),transparent);animation:shimmer 1.2s infinite}
+    @keyframes shimmer{100%{transform:translateX(100%)}}
+
+    .footer{font-size:12px;color:var(--muted);text-align:center;margin:24px 0 8px}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <img src="./uniside.png" width="150" alt="">
+        <img src="./uniox.png" width="150" alt="">
+      </div>
+      <button class="icon-btn" id="refreshBtn" style="display: none;" title="Обновить список" aria-label="Обновить список">⟳</button>
+    </div>
+
+    <div id="userStatus" class="status warn">
+      <span>userId не найден. Откройте мини‑апп в Telegram или укажите ниже.</span>
+    </div>
+
+    <div id="devBox" class="dev" hidden>
+      <label>Тестовый ввод userId (для отладки вне Telegram)</label>
+      <div class="row">
+        <input id="manualUserId" placeholder="Например, 123456789" />
+        <button id="applyUserId">OK</button>
+      </div>
+    </div>
+
+    <div id="alertBox"></div>
+
+    <div id="list" class="list" aria-live="polite" aria-busy="true"></div>
+
+    <div class="footer">Uniox Dance Studio</div>
+  </div>
+
+  <script>
+    // ----- Helpers -----
+    const $ = (sel) => document.querySelector(sel);
+    const userStatus = $('#userStatus');
+    const devBox = $('#devBox');
+    const manualUserIdInput = $('#manualUserId');
+    const applyUserIdBtn = $('#applyUserId');
+    const listEl = $('#list');
+    const alertBox = $('#alertBox');
+    const refreshBtn = $('#refreshBtn');
+
+    const API_GET = 'https://uniox.netcloud.dev/api/uniside/get';
+    const API_VOTE = 'https://uniox.netcloud.dev/api/uniside/vote';
+
+    let state = {
+      userId: null,
+      teams: [],
+      loading: false,
+      voting: null,
+    };
+
+    function setAlert(type, msg){
+      if(!msg){ alertBox.innerHTML=''; return; }
+      const cls = type === 'error' ? 'alert error' : 'alert success';
+      alertBox.innerHTML = `<div class="${cls}">${msg}</div>`;
+    }
+
+    function setUserId(uid){
+      state.userId = uid ? String(uid) : null;
+      if(state.userId){
+        userStatus.className = 'status ok';
+        userStatus.innerHTML = ``;
+      } else {
+        userStatus.className = 'status warn';
+        userStatus.innerHTML = '⚠️ userId не найден. Откройте мини‑апп в Telegram или укажите ниже.';
+      }
+      // Показываем dev-блок, если не в Telegram
+      const inTelegram = Boolean(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe && window.Telegram.WebApp.initDataUnsafe.user);
+      devBox.hidden = inTelegram; // скрыть, если мы в TG
+    }
+
+    function renderSkeletons(count=4){
+      listEl.setAttribute('aria-busy','true');
+      listEl.innerHTML = Array.from({length:count}).map(()=>'<div class="skeleton"></div>').join('');
+    }
+
+    function renderList(){
+      listEl.removeAttribute('aria-busy');
+      if(!state.teams.length){
+        listEl.innerHTML = '<div class="subtitle">Список пуст</div>';
+        return;
+      }
+      listEl.innerHTML = state.teams.map(t => {
+        const disabled = state.voting === t._id ? 'disabled' : '';
+        const btnText = state.voting === t._id ? 'Отправляем…' : 'Отдать голос';
+        const votes = (t.votes ?? 0);
+        const blockLabel = t.block === 1 ? 'Блок 1' : (t.block === 2 ? 'Блок 2' : `Блок ${t.block}`);
+        return `
+          <div class="card">
+            <div class="meta">
+              <div class="name">${escapeHtml(t.name)}</div>
+              <div class="badges">
+                <span class="badge">${blockLabel}</span>
+              </div>
+            </div>
+            <button class="vote-btn" ${disabled} data-id="${t._id}">${btnText}</button>
+          </div>
+        `;
+      }).join('');
+
+      // bind buttons
+      listEl.querySelectorAll('.vote-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-id');
+          if(id) submitVote(id);
+        });
+      });
+    }
+
+    function escapeHtml(str=''){
+      return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[s]));
+    }
+
+    async function loadTeams(){
+      try{
+        state.loading = true;
+        setAlert(null, '');
+        renderSkeletons();
+        const res = await fetch(API_GET, { method: 'GET' });
+        if(!res.ok) throw new Error('Не удалось загрузить список ('+res.status+')');
+        const data = await res.json();
+        if(!Array.isArray(data)) throw new Error('Неверный формат ответа API');
+        state.teams = data;
+        renderList();
+      }catch(e){
+        console.error(e);
+        listEl.innerHTML = '';
+        setAlert('error', e?.message || 'Ошибка загрузки списка');
+      }finally{
+        state.loading = false;
+      }
+    }
+
+    async function submitVote(teamId){
+      if(!state.userId){
+        setAlert('error','Не получен userId. Откройте мини‑апп в Telegram или введите ID ниже.');
+        return;
+      }
+      try{
+        state.voting = teamId;
+        renderList();
+        setAlert(null, '');
+        const res = await fetch(API_VOTE, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ teamId, userId: state.userId })
+        });
+        const text = await res.text();
+        let payload = {};
+        try{ payload = JSON.parse(text); }catch{ payload = { message: text }; }
+        if(!res.ok){
+          throw new Error(payload?.message || ('Ошибка голосования ('+res.status+')'));
+        }
+        setAlert('success','Голос засчитан! Спасибо ✨');
+        // Локально обновим счётчик голосов
+        const i = state.teams.findIndex(t=>t._id===teamId);
+        if(i>-1){ state.teams[i].votes = (state.teams[i].votes||0)+1; }
+      }catch(e){
+        console.error(e);
+        setAlert('error', e?.message || 'Не удалось отправить голос');
+      }finally{
+        state.voting = null;
+        renderList();
+      }
+    }
+
+    // ----- Bootstrap -----
+    function initUserId(){
+      // 1) Telegram Mini Apps
+      try{
+        if(window.Telegram && window.Telegram.WebApp){
+          const tg = window.Telegram.WebApp;
+          // Инициируем тему и back/close при желании
+          if(tg.expand) try{ tg.expand(); }catch{}
+          const uid = tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id;
+          if(uid){ setUserId(uid); return; }
+        }
+      }catch{}
+      // 2) Query-параметр ?userId=
+      const url = new URL(window.location.href);
+      const q = url.searchParams.get('userId');
+      if(q){ setUserId(q); }
+      else { setUserId(null); }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      initUserId();
+      loadTeams();
+      refreshBtn.addEventListener('click', loadTeams);
+      applyUserIdBtn.addEventListener('click', ()=>{
+        setUserId(manualUserIdInput.value.trim());
+      });
+    });
+  </script>
+</body>
+</html>
